@@ -1,0 +1,457 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// CLUSTER 01: Entity & Site Master (Company Secretary)
+// ============================================================
+model Entity {
+  id                  String   @id @default(cuid())
+  cin                 String   @unique
+  isin                String   @unique
+  legalName           String
+  yearOfIncorporation Int
+  registeredAddress   String
+  corporateAddress    String
+  email               String
+  telephone           String
+  website             String
+  scripCode           String   @default("NOTLISTED")
+  nseSymbol           String   @default("NOTLISTED")
+  mseiSymbol          String   @default("NOTLISTED")
+  reportingBoundary   String   @default("Standalone") // Standalone | Consolidated
+  nicCodesJson        String   // JSON array of { code, description, turnoverPct }
+  isManufacturing     Boolean  @default(true)
+  isItBfsi            Boolean  @default(false)
+  subsidiariesJson    String   @default("[]") // JSON array of { name, type, holdingPct, includedInEsg }
+  csrApplicable       Boolean  @default(true)
+  pyLocked            Boolean  @default(true)
+  filingLocked        Boolean  @default(false)
+  updatedAt           DateTime @updatedAt
+  createdAt           DateTime @default(now())
+
+  sites               Site[]
+  periods             ReportingPeriod[]
+  policies            PolicyDocument[]
+  valueChainPartners  ValueChainPartner[]
+  evidence            EvidenceAttachment[]
+  signOffs            KpiSignOff[]
+}
+
+model Site {
+  id             String  @id @default(cuid())
+  entityId       String
+  entity         Entity  @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  name           String
+  siteType       String  // Plant | Office | Warehouse
+  state          String
+  country        String  @default("India")
+  pinCode        String
+  rbiTownTier    String  // Rural | Semi-urban | Urban | Metro
+  waterStressed  Boolean @default(false)
+  ecoSensitive   Boolean @default(false)
+  latitude       Float?
+  longitude      Float?
+  zldImplemented Boolean @default(false)
+  patDesignated  Boolean @default(false)
+}
+
+// Reporting Period (FY 2024-25 PY, FY 2025-26 CY)
+model ReportingPeriod {
+  id        String   @id @default(cuid())
+  entityId  String
+  entity    Entity   @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  fyLabel   String   // e.g. "FY 2025-26"
+  startDate String   // ISO date
+  endDate   String   // ISO date
+  isPrior   Boolean  @default(false)
+  isLocked  Boolean  @default(false)
+
+  financials         AuditedFinancial?
+  operationalOutput  OperationalOutput?
+  vendors            VendorLedgerEntry[]
+  workforceRows      WorkforceSummary?
+  payrollRows        PayrollSummary?
+  energyLogs         EnergyFuelLog[]
+  waterAirLog        WaterAirLog?
+  wasteLogs          WasteEprLog[]
+  safetyLog          SafetyPersonHoursLog?
+  trainingLog        TrainingAppraisalLog?
+  grievances         GrievanceLegalEntry[]
+  cyberLog           CyberDataBreachLog?
+  qualitativeCard    QualitativeStakeholderCard?
+
+  @@unique([entityId, fyLabel])
+}
+
+// ============================================================
+// CLUSTER 02: Audited Financials (Finance / CFO)
+// All monetary values stored in INR Crores for native intake;
+// serialized to absolute INR integers in XBRL exporter.
+// ============================================================
+model AuditedFinancial {
+  id                    String          @id @default(cuid())
+  periodId              String          @unique
+  period                ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  revenueCr             Float           // Revenue from operations (INR Cr)
+  otherIncomeCr         Float           @default(0)
+  totalPurchasesCr      Float           // Total purchases / COGS (INR Cr)
+  accountsPayableCr     Float           // Closing trade payables (INR Cr)
+  netWorthCr            Float
+  paidUpCapitalCr       Float
+  esgRdPct              Float           @default(0)
+  esgCapexPct           Float           @default(0)
+  csrSpendCr            Float           @default(0)
+  exportPctOfTurnover   Float           @default(0)
+  totalSalesToDealersCr Float           @default(0)
+  totalLoansCr          Float           @default(0)
+  totalInvestmentsCr    Float           @default(0)
+  rptPurchasesCr        Float           @default(0)
+  rptSalesCr            Float           @default(0)
+  rptLoansCr            Float           @default(0)
+  rptInvestmentsCr      Float           @default(0)
+  updatedAt             DateTime        @updatedAt
+}
+
+// ============================================================
+// CLUSTER 03: Vendor & Customer Ledger (Procurement / Finance)
+// ============================================================
+model VendorLedgerEntry {
+  id                  String          @id @default(cuid())
+  periodId            String
+  period              ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  vendorName          String
+  category            String          // Raw Material | Trading House | Dealer | Logistics | Services
+  spendCr             Float
+  isMsme              Boolean         @default(false)
+  isDomestic          Boolean         @default(true)
+  isSustainable       Boolean         @default(false)
+  isTradingHouse      Boolean         @default(false)
+  isDealer            Boolean         @default(false)
+  isRpt               Boolean         @default(false)
+  isTopTenTrading     Boolean         @default(false)
+  isTopTenDealer      Boolean         @default(false)
+  pinCode             String          @default("")
+}
+
+// ============================================================
+// CLUSTER 04: IMF PPP & Physical Output (System + Ops)
+// ============================================================
+model OperationalOutput {
+  id              String          @id @default(cuid())
+  periodId        String          @unique
+  period          ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  imfPppRate      Float           // System-maintained INR per Intl$ PPP (identical for CY & PY)
+  outputMetric    String          // "MT" | "Units" | "FTE"
+  physicalOutput  Float           // Total physical output (MT/units) or FTE count
+  notes           String          @default("")
+  updatedAt       DateTime        @updatedAt
+}
+
+// ============================================================
+// CLUSTER 05: Workforce Roster CSV (HR)
+// Stored as aggregated cohorts + JSON breakdown for privacy
+// ============================================================
+model WorkforceSummary {
+  id                         String          @id @default(cuid())
+  periodId                   String          @unique
+  period                     ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  permEmpMale                Int
+  permEmpFemale              Int
+  otherEmpMale               Int
+  otherEmpFemale             Int
+  permWorkerMale             Int
+  permWorkerFemale           Int
+  otherWorkerMale            Int
+  otherWorkerFemale          Int
+  diffAbledEmpMale           Int             @default(0)
+  diffAbledEmpFemale         Int             @default(0)
+  diffAbledWorkerMale        Int             @default(0)
+  diffAbledWorkerFemale      Int             @default(0)
+  bodTotal                   Int             @default(0)
+  bodFemale                  Int             @default(0)
+  kmpTotal                   Int             @default(0)
+  kmpFemale                  Int             @default(0)
+  turnoverPermEmpPct         Float           @default(0)
+  turnoverPermWorkerPct      Float           @default(0)
+  unionMemberPermEmpPct      Float           @default(0)
+  unionMemberPermWorkerPct   Float           @default(0)
+  parentalReturnRatePct      Float           @default(0)
+  parentalRetentionRatePct   Float           @default(0)
+  rosterPinBreakdownJson     String          @default("[]") // [{ tier, headcount, grossWagesCr }]
+  updatedAt                  DateTime        @updatedAt
+}
+
+// ============================================================
+// CLUSTER 06: Payroll & Well-being Ledger (HR / Payroll)
+// ============================================================
+model PayrollSummary {
+  id                      String          @id @default(cuid())
+  periodId                String          @unique
+  period                  ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  totalGrossWagesCr       Float
+  femaleGrossWagesCr      Float
+  ruralWagesCr            Float           @default(0)
+  semiUrbanWagesCr        Float           @default(0)
+  urbanWagesCr            Float           @default(0)
+  metroWagesCr            Float           @default(0)
+  minWageCompliantPct     Float           @default(100)
+  pfDepositedPct          Float           @default(100)
+  gratuityDepositedPct    Float           @default(100)
+  esiDepositedPct         Float           @default(100)
+  auditedWellbeingSpendCr Float           // Insurance, maternity, daycare, mental health
+  medianRemBodCr          Float           @default(0)
+  medianRemKmpCr          Float           @default(0)
+  medianRemEmpMaleCr      Float           @default(0)
+  medianRemEmpFemaleCr    Float           @default(0)
+  updatedAt               DateTime        @updatedAt
+}
+
+// ============================================================
+// CLUSTER 07: Energy & Fuel Log (EHS / Plant Ops)
+// ============================================================
+model EnergyFuelLog {
+  id               String          @id @default(cuid())
+  periodId         String
+  period           ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  siteName         String
+  sourceType       String          // Grid Electricity | Solar | Wind | REC | Diesel | Coal | PNG | LPG | Biomass
+  isRenewable      Boolean         @default(false)
+  isElectricity    Boolean         @default(false)
+  isSelfGenerated  Boolean         @default(false) // Guardrail: excludes captive power kWh when fuel is logged
+  quantity         Float           // Native unit
+  unit             String          // kWh | L | MT | SCM
+  gjFactor         Float           // Conversion to GJ per native unit
+  emissionFactor   Float           // tCO2e per native unit (CEA 0.675 for Grid MWh -> 0.000675/kWh)
+  efSource         String          // "CEA FY 2025-26" | "DESNZ 2026" | "US EPA"
+  co2CaptureTonnes Float           @default(0)
+  processFugitiveT Float           @default(0)
+  billRef          String          @default("")
+}
+
+// ============================================================
+// CLUSTER 08: Water & Air Log (EHS / Plant Ops)
+// ============================================================
+model WaterAirLog {
+  id                   String          @id @default(cuid())
+  periodId             String          @unique
+  period               ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  // Withdrawal by 5 sources (KL)
+  wdSurfaceKl          Float           @default(0)
+  wdGroundKl           Float           @default(0)
+  wdThirdPartyKl       Float           @default(0)
+  wdSeawaterKl         Float           @default(0)
+  wdOtherKl            Float           @default(0)
+  // Discharge by 5 destinations (KL) & treatment split JSON
+  disSurfaceKl         Float           @default(0)
+  disGroundKl          Float           @default(0)
+  disSeawaterKl        Float           @default(0)
+  disThirdPartyKl      Float           @default(0)
+  disOtherKl           Float           @default(0)
+  treatmentMatrixJson  String          @default("{}") // { surface: { untreated, primary, secondary, tertiary }, ... }
+  zldStatus            String          @default("Implemented at 3 of 4 plants")
+  // Stack emissions (MT)
+  noxMt                Float           @default(0)
+  soxMt                Float           @default(0)
+  pmMt                 Float           @default(0)
+  popMt                Float           @default(0)
+  vocMt                Float           @default(0)
+  hapMt                Float           @default(0)
+  updatedAt            DateTime        @updatedAt
+}
+
+// ============================================================
+// CLUSTER 09: Waste & EPR Log (EHS / Plant Ops)
+// 8 CPCB waste streams in MT
+// ============================================================
+model WasteEprLog {
+  id                      String          @id @default(cuid())
+  periodId                String
+  period                  ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  streamCode              String          // A..H
+  streamName              String          // Plastic | E-waste | Bio-medical | C&D | Battery | Radioactive | Other Haz | Non-Haz
+  generatedMt             Float
+  recycledMt              Float           @default(0)
+  reusedMt                Float           @default(0)
+  otherRecoveryMt         Float           @default(0)
+  incinerationMt          Float           @default(0)
+  landfillMt              Float           @default(0)
+  otherDisposalMt         Float           @default(0)
+  vendorCertificateRelied Boolean         @default(false) // Mar 2025 circular disclosure
+  eprApplicable           Boolean         @default(false)
+  eprCompliant            Boolean         @default(true)
+}
+
+// ============================================================
+// CLUSTER 10: Safety & Person-Hours Log (EHS)
+// ============================================================
+model SafetyPersonHoursLog {
+  id                      String          @id @default(cuid())
+  periodId                String          @unique
+  period                  ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  permPersonHours         Float
+  contractPersonHours     Float
+  ltiEmp                  Int             @default(0)
+  ltiWorker               Int             @default(0)
+  recordableEmp           Int             @default(0)
+  recordableWorker        Int             @default(0)
+  fatalitiesEmp           Int             @default(0)
+  fatalitiesWorker        Int             @default(0)
+  highConsequenceEmp      Int             @default(0)
+  highConsequenceWorker   Int             @default(0)
+  permDisabilityEmp       Int             @default(0)
+  permDisabilityWorker    Int             @default(0)
+  plantsHsAssessedPct     Float           @default(100)
+  updatedAt               DateTime        @updatedAt
+}
+
+// ============================================================
+// CLUSTER 11: Training & Appraisal Log (HR / L&D)
+// ============================================================
+model TrainingAppraisalLog {
+  id                        String          @id @default(cuid())
+  periodId                  String          @unique
+  period                    ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  ngrbcBodPct               Float           @default(100)
+  ngrbcKmpPct               Float           @default(100)
+  ngrbcEmpPct               Float           @default(0)
+  ngrbcWorkerPct            Float           @default(0)
+  hsEmpPct                  Float           @default(0)
+  hsWorkerPct               Float           @default(0)
+  skillEmpPct               Float           @default(0)
+  skillWorkerPct            Float           @default(0)
+  humanRightsEmpPct         Float           @default(0)
+  humanRightsWorkerPct      Float           @default(0)
+  appraisalEmpPct           Float           @default(0)
+  appraisalWorkerPct        Float           @default(0)
+  valueChainTrainedPct      Float           @default(0)
+  updatedAt                 DateTime        @updatedAt
+}
+
+// ============================================================
+// CLUSTER 12: Unified Grievance & Legal Register (Legal/HR/CS)
+// ============================================================
+model GrievanceLegalEntry {
+  id               String          @id @default(cuid())
+  periodId         String
+  period           ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  stakeholderGroup String          // Employees | Workers | Customers | Communities | Investors | Value Chain | Anonymous
+  issueCategory    String          // POSH | HR | H&S | Anti-Bribery | Conflict of Interest | Env Law | Consumer | Anti-Competitive | Wages
+  filedCount       Int             @default(0)
+  pendingCount     Int             @default(0)
+  upheldCount      Int             @default(0)
+  fineInr          Float           @default(0)
+  appealFiled      Boolean         @default(false)
+  correctiveAction String          @default("")
+}
+
+// ============================================================
+// CLUSTER 13: Cyber & Data Breach Log (IT / CISO)
+// ============================================================
+model CyberDataBreachLog {
+  id                     String          @id @default(cuid())
+  periodId               String          @unique
+  period                 ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  certInIncidentsCount   Int             @default(0)
+  customerPiiBreachCount Int             @default(0)
+  totalConsumerRequests  Int             @default(0)
+  impactSummary          String          @default("No material customer PII breach.")
+  privacyPolicyUrl       String          @default("")
+  productRecallCount     Int             @default(0)
+  labellingTurnoverPct   Float           @default(100)
+  updatedAt              DateTime        @updatedAt
+}
+
+// ============================================================
+// CLUSTER 14: Policy & Governance Vault (Company Secretary)
+// ============================================================
+model PolicyDocument {
+  id                  String   @id @default(cuid())
+  entityId            String
+  entity              Entity   @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  title               String   // Code of Conduct, POSH, EHS, CSR, Whistleblower, Cyber
+  fileName            String
+  policyUrl           String
+  boardApprovedDate   String
+  isoCertifications   String   @default("")
+  valueChainExt       Boolean  @default(false)
+  reviewFrequency     String   @default("Annually")
+  externalEvaluation  Boolean  @default(false)
+  directorStatement   String   @default("")
+  principlesJson      String   // JSON object { P1: true, ..., P9: false }
+  sectionBMatrixJson  String   // JSON Q1..Q12 booleans mapped per P1..P9
+  uploadedAt          DateTime @default(now())
+}
+
+// ============================================================
+// CLUSTER 15: Qualitative & Stakeholder Cards (Sustainability Lead)
+// ============================================================
+model QualitativeStakeholderCard {
+  id                     String          @id @default(cuid())
+  periodId               String          @unique
+  period                 ReportingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  materialRisksJson      String          @default("[]") // [{ topic, type: Risk|Opportunity, rationale, mitigation, financialImpact }]
+  stakeholdersJson       String          @default("[]") // [{ group, vulnerable, channel, frequency, purpose }]
+  tradeAssociationsJson  String          @default("[]") // Top-10 trade associations
+  siaApplicable          Boolean         @default(false)
+  rrApplicable           Boolean         @default(false)
+  eiaSummary             String          @default("")
+  ghgProjectsSummary     String          @default("")
+  greenCreditsJson       String          @default("[]") // P6 L-Q8 (Mar 2025)
+  updatedAt              DateTime        @updatedAt
+}
+
+// ============================================================
+// STEP 5: Isolated Value Chain Partner Micro-Form (Optional)
+// ============================================================
+model ValueChainPartner {
+  id                   String   @id @default(cuid())
+  entityId             String
+  entity               Entity   @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  partnerName          String
+  partnerType          String   // Upstream | Downstream
+  shareOfTurnoverPct   Float    // >= 2% rule, capped at 75%
+  tier                 String   @default("Bronze") // Bronze | Silver | Gold
+  status               String   @default("Pending") // Submitted | Proxy Fallback | Pending
+  useSpendProxy        Boolean  @default(false)
+  energyGj             Float?
+  scope1Tco2e          Float?
+  scope2Tco2e          Float?
+  waterKl              Float?
+  wasteMt              Float?
+  msmeRegistered       Boolean  @default(false)
+  updatedAt            DateTime @updatedAt
+}
+
+// ============================================================
+// STEP 6: Evidence Attachments & Maker-Checker Sign-Offs
+// ============================================================
+model EvidenceAttachment {
+  id           String   @id @default(cuid())
+  entityId     String
+  entity       Entity   @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  coreKpiKey   String   // e.g. "CORE_1_GHG", "CORE_2_WATER", ...
+  clusterNo    Int      // 1..15
+  fileName     String
+  docType      String   // Utility Bill | Waste Certificate | Factory Filing | Audit Extract | Policy PDF
+  fyLabel      String
+  verifiedBy   String?
+  uploadedAt   DateTime @default(now())
+}
+
+model KpiSignOff {
+  id          String    @id @default(cuid())
+  entityId    String
+  entity      Entity    @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  coreKpiKey  String    @unique
+  status      String    @default("Draft") // Draft | Maker Submitted | Checker Approved | Locked
+  makerRole   String
+  checkerRole String?
+  signedAt    DateTime?
+  notes       String    @default("")
+}

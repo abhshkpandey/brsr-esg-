@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #ffffff;
+  --band: #f4f6f8;
+  --ink: #0f172a;
+  --ink2: #1e293b;
+  --mute: #475569;
+  --hair: #cbd5e1;
+  --accent: #059669;
+  --accent-text: #045940;
+  --accent-soft: #ecfdf5;
+  --accent-2: #2563eb;
+  --accent-2-text: #1e40af;
+}
+
+@theme inline {
+  --font-display: "Space Grotesk", sans-serif;
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+}
+
+html,
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: "Space Grotesk", sans-serif;
+}
+
+.font-mono-num {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Open hairline tables (zero zebra striping, 0px radius) */
+table.brsr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+table.brsr-table thead th {
+  font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", monospace;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--ink);
+  border-bottom: 2px solid var(--ink);
+  padding: 8px 12px 8px 0;
+  vertical-align: bottom;
+}
+
+table.brsr-table tbody td {
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: top;
+  color: var(--ink2);
+}
+
+/* Pure CSS SVG hover states */
+svg.viz .pipe-node {
+  transition: opacity 0.15s ease;
+}
+svg.viz:hover .pipe-node {
+  opacity: 0.55;
+}
+svg.viz .pipe-node:hover {
+  opacity: 1;
+}
+
+/* Print stylesheet for Board-ready SEBI BRSR PDF */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm 10mm;
+  }
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .print-break {
+    break-before: page;
+  }
+  table.brsr-table {
+    font-size: 11px;
+  }
+}
